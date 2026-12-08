@@ -81,7 +81,7 @@ export async function hashPasscode(passcode: string | undefined) {
   if (!passcode) return { passcodeHash: null, passcodeSalt: null };
   const passcodeSalt = generateSalt();
   return {
-    passcodeHash: await hashPassword(passcode, passcodeSalt),
+    passcodeHash: await hashPassword(passcode),
     passcodeSalt,
   };
 }
