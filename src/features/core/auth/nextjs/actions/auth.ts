@@ -16,6 +16,8 @@ import {
   comparePasswords,
   generateSalt,
   hashPassword,
+  needsRehash,
+  verifyDummyPassword,
 } from "@/features/core/auth/core/passwordHasher";
 import {
   createUserSession,
@@ -83,6 +85,9 @@ export async function signInAction(
     });
 
     if (!user?.credentials?.passwordHash || !user.credentials?.passwordSalt) {
+      // Same hashing cost as a wrong password, so timing does not reveal
+      // whether the email has an account.
+      await verifyDummyPassword(password);
       return { isError: true, message: t("auth.error.credentials") };
     }
 
@@ -94,6 +99,10 @@ export async function signInAction(
 
     if (!isValid) {
       return { isError: true, message: t("auth.error.credentials") };
+    }
+
+    if (needsRehash(user.credentials.passwordHash)) {
+      await upgradePasswordHash(user.id, password);
     }
 
     const org = await ensurePersonalOrganization(db, user);
@@ -148,7 +157,7 @@ export async function signUpAction(
     }
 
     const salt = generateSalt();
-    const passwordHash = await hashPassword(password, salt);
+    const passwordHash = await hashPassword(password);
 
     const [createdUser] = await trx
       .insert(UsersTable)
@@ -252,4 +261,22 @@ export async function getAuth(): Promise<AuthState> {
       ),
     },
   };
+}
+
+/**
+ * Re-hashes a legacy scrypt password with argon2id after a successful
+ * sign-in. A failure here must not block the sign-in; the next one retries.
+ */
+async function upgradePasswordHash(userId: string, password: string) {
+  try {
+    await db
+      .update(UserCredentialsTable)
+      .set({
+        passwordHash: await hashPassword(password),
+        passwordSalt: generateSalt(),
+      })
+      .where(eq(UserCredentialsTable.userId, userId));
+  } catch (error) {
+    console.error("Failed to upgrade password hash", error);
+  }
 }
